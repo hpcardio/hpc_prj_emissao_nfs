@@ -26,6 +26,7 @@ Emissão e extração são funcionalidades independentes:
 | `emissao_nfse` | Emitir solicitações aprovadas, baixar o PDF e registrar o resultado | Manual ou API REST, sem agendamento |
 | `extracao_nfse` | Consultar notas existentes, baixar XML e carregar `nfse_xml` | A cada 15 minutos ou manualmente |
 | `extracao_nfse_tomador` | Baixar as NFS-e **recebidas** (Serviços Tomados) e carregar `nfse_xml_tomador` para o Contas a Pagar | A cada 2 horas, 07h40–19h40, seg–sáb, ou manualmente |
+| `extracao_nfse_nacional_recebidas` | Ler as NFS-e **recebidas** no Emissor Nacional (nfse.gov.br) pela tela Visualizar e carregar `nfse_nacional_recebidas` | A cada 2 horas, 07h50–19h50, seg–sáb, ou manualmente |
 | `extracao_demonstrativo_conta_ipm` | Extrair contas médicas e carregar `demonstrativo_conta_ipm` | Diariamente às 04:00 ou manualmente |
 | `extracao_processos_virtuais_spu` | Extrair processos e PDFs IPM do SPU | Diariamente às 08:20 (Fortaleza) ou manualmente |
 | `materializacao_glosas_ipm` | Carregar o estágio Oracle e executar as sete regras no dbt | Acionada ao término das extrações IPM/SPU |
@@ -862,6 +863,66 @@ docker exec -it prj-web-nfs_1f87bb-scheduler-1 \
   airflow dags trigger extracao_nfse_tomador \
   --run-id "tomador_manual_202611_$(date +%Y%m%d_%H%M%S)" \
   --conf '{"competencia":"11/2026"}'
+```
+
+### NFS-e recebidas no Emissor Nacional — `extracao_nfse_nacional_recebidas`
+
+Com a migração de Fortaleza para o ambiente nacional, as notas de serviços
+tomados passam a ser emitidas no **Emissor Nacional**
+(`https://www.nfse.gov.br/EmissorNacional`). Lá o download do XML/DANFSe exige
+captcha (o XML responde 403 sem ele), mas a tela **Visualizar** de cada nota
+traz os dados completos em HTML. A DAG lê essa tela, sem captcha:
+
+1. Login com CPF/CNPJ + senha (formulário com token anti-forgery).
+2. Lista **NFS-e Recebidas** (`/Notas/Recebidas`) no período, em janelas de
+   até 30 dias (limite do portal), percorrendo todas as páginas.
+3. Para cada nota nova, abre `/Notas/Visualizar/Index/<chave de acesso>` e lê
+   as abas **NFS-e**, **Pessoas**, **Serviço** e **Outros Tributos**, além do
+   cabeçalho (chave, datas, DPS) e dos **eventos** (cancelamento /
+   cancelamento por substituição).
+4. Grava em `api_prontocardio.nfse_nacional_recebidas` com
+   `INSERT ... ON CONFLICT (chave_acesso) DO UPDATE` (idempotente).
+
+Regras:
+
+- As colunas seguem os nomes de `nfse_xml_tomador` usados pela fila do Contas
+  a Pagar (`numero_nfse`, `prestador_*`, `tomador_*`, `valor_*`,
+  `iss_retido`...), e a coluna `abas` (jsonb) guarda tudo o que a tela mostra,
+  por aba → painel → rótulo.
+- `numero_nfse` sai da chave de acesso (posições 24–36); `competencia_nfse`
+  sai da coluna Competência da lista.
+- `iss_retido = '1'` quando a Retenção do ISSQN é "2 - Retido pelo Tomador" ou
+  "3 - Retido pelo Intermediário". PIS/COFINS/CSLL retidos vêm somados em
+  "Contribuições Sociais - Retidas" e ficam em `valor_csll` (como no XML do ISS
+  Fortaleza e na leitura do DANFSe da API).
+- A página não mostra o valor líquido: `valor_liquido_nfse` = serviço −
+  desconto incondicionado − ISS retido − IRRF − contribuições sociais retidas −
+  contribuição previdenciária retida (conferido com o "Valor Líquido" que
+  alguns prestadores escrevem na descrição).
+- `situacao_nfse`: `gerada`, `cancelada` ou `substituida`, pelo painel de
+  eventos (a lista do portal mostra "NFS-e Gerada" mesmo para canceladas).
+  Notas ainda `gerada` são relidas no máximo uma vez a cada
+  `NFSE_NACIONAL_REVISITAR_HORAS`, enquanto estiverem na janela consultada.
+- Cada inscrição só vê as notas em que é tomadora; configure todas as
+  inscrições do grupo que têm acesso ao Emissor Nacional.
+- Uma nota que falhe não derruba as demais; a tarefa só falha se nenhuma for
+  lida.
+
+| Variável | Padrão |
+| --- | --- |
+| `NFSE_NACIONAL_INSCRICOES` | — (CPF/CNPJ separados por vírgula) |
+| `NFSE_NACIONAL_SENHA` | — (senha comum; não versionar) |
+| `NFSE_NACIONAL_SENHA_<inscrição>` | — (senha específica, se houver) |
+| `NFSE_NACIONAL_SCHEDULE` | `50 7-19/2 * * 1-6` |
+| `NFSE_NACIONAL_JANELA_DIAS` | `30` |
+| `NFSE_NACIONAL_REVISITAR_HORAS` | `24` |
+| `NFSE_NACIONAL_TABLE` | `nfse_nacional_recebidas` |
+
+```bash
+docker exec -it prj-web-nfs_1f87bb-scheduler-1 \
+  airflow dags trigger extracao_nfse_nacional_recebidas \
+  --run-id "nacional_manual_$(date +%Y%m%d_%H%M%S)" \
+  --conf '{"datainicio":"2026-11-01","datafim":"2026-11-30"}'
 ```
 
 ### Uso pela linha de comando
