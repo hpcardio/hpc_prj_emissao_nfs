@@ -26,7 +26,7 @@ Emissão e extração são funcionalidades independentes:
 | `emissao_nfse` | Emitir solicitações aprovadas, baixar o PDF e registrar o resultado | Manual ou API REST, sem agendamento |
 | `extracao_nfse` | Consultar notas existentes, baixar XML e carregar `nfse_xml` | A cada 15 minutos ou manualmente |
 | `extracao_nfse_tomador` | Baixar as NFS-e **recebidas** (Serviços Tomados) e carregar `nfse_xml_tomador` para o Contas a Pagar | A cada 2 horas, 07h40–19h40, seg–sáb, ou manualmente |
-| `extracao_nfse_nacional_recebidas` | Ler as NFS-e **recebidas** no Emissor Nacional (nfse.gov.br) pela tela Visualizar e carregar `nfse_nacional_recebidas` | A cada 2 horas, 07h50–19h50, seg–sáb, ou manualmente |
+| `extracao_nfse_nacional_recebidas` | Ler as NFS-e **recebidas** no Emissor Nacional (nfse.gov.br) pela tela Visualizar e carregar `nfse_nacional_recebidas` | De hora em hora (minuto 50), todos os dias, ou manualmente |
 | `extracao_demonstrativo_conta_ipm` | Extrair contas médicas e carregar `demonstrativo_conta_ipm` | Diariamente às 04:00 ou manualmente |
 | `extracao_processos_virtuais_spu` | Extrair processos e PDFs IPM do SPU | Diariamente às 08:20 (Fortaleza) ou manualmente |
 | `materializacao_glosas_ipm` | Carregar o estágio Oracle e executar as sete regras no dbt | Acionada ao término das extrações IPM/SPU |
@@ -877,9 +877,13 @@ traz os dados completos em HTML. A DAG lê essa tela, sem captcha:
 2. Lista **NFS-e Recebidas** (`/Notas/Recebidas`) no período, em janelas de
    até 30 dias (limite do portal), percorrendo todas as páginas.
 3. Para cada nota nova, abre `/Notas/Visualizar/Index/<chave de acesso>` e lê
-   as abas **NFS-e**, **Pessoas**, **Serviço** e **Outros Tributos**, além do
-   cabeçalho (chave, datas, DPS) e dos **eventos** (cancelamento /
-   cancelamento por substituição).
+   as abas **Pessoas**, **Serviço** e **Valores** (ISSQN, IBS/CBS, Outros
+   Tributos, totais), além do cabeçalho (Informações da NFS-e e da DPS) e dos
+   **eventos** (cancelamento / cancelamento por substituição).
+
+   O portal trocou esse layout em 09/12/2026. Antes, as abas eram **NFS-e**,
+   **Pessoas**, **Serviço** e **Outros Tributos**. O mapeamento lê os dois
+   layouts: as notas gravadas antes continuam com as abas antigas em `abas`.
 4. Grava em `api_prontocardio.nfse_nacional_recebidas` com
    `INSERT ... ON CONFLICT (chave_acesso) DO UPDATE` (idempotente).
 
@@ -895,10 +899,11 @@ Regras:
   "3 - Retido pelo Intermediário". PIS/COFINS/CSLL retidos vêm somados em
   "Contribuições Sociais - Retidas" e ficam em `valor_csll` (como no XML do ISS
   Fortaleza e na leitura do DANFSe da API).
-- A página não mostra o valor líquido: `valor_liquido_nfse` = serviço −
+- `valor_liquido_nfse` = serviço −
   desconto incondicionado − ISS retido − IRRF − contribuições sociais retidas −
-  contribuição previdenciária retida (conferido com o "Valor Líquido" que
-  alguns prestadores escrevem na descrição).
+  contribuição previdenciária retida. É o mesmo cálculo nos dois layouts e
+  confere com o "Valor Líquido" que o layout novo mostra em "Valores totais da
+  NFS-e".
 - `situacao_nfse`: `gerada`, `cancelada` ou `substituida`, pelo painel de
   eventos (a lista do portal mostra "NFS-e Gerada" mesmo para canceladas).
   Notas ainda `gerada` são relidas no máximo uma vez a cada
@@ -913,7 +918,7 @@ Regras:
 | `NFSE_NACIONAL_INSCRICOES` | — (CPF/CNPJ separados por vírgula) |
 | `NFSE_NACIONAL_SENHA` | — (senha comum; não versionar) |
 | `NFSE_NACIONAL_SENHA_<inscrição>` | — (senha específica, se houver) |
-| `NFSE_NACIONAL_SCHEDULE` | `50 7-19/2 * * 1-6` |
+| `NFSE_NACIONAL_SCHEDULE` | `50 * * * *` (de hora em hora) |
 | `NFSE_NACIONAL_JANELA_DIAS` | `30` |
 | `NFSE_NACIONAL_REVISITAR_HORAS` | `24` |
 | `NFSE_NACIONAL_TABLE` | `nfse_nacional_recebidas` |
