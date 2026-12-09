@@ -135,6 +135,90 @@ def _visualizar(retencao="2 - Retido pelo Tomador", eventos=""):
     )
 
 
+def _visualizar_layout_novo(retencao="2 - Retido pelo Tomador", eventos=""):
+    """Tela "Visualizar" no layout do portal desde 09/12/2026 (abas Pessoas, Serviço e Valores)."""
+    cabecalho = _painel(
+        "Informações da NFS-e",
+        _campo("Chave de acesso", CHAVE),
+        _campo("Município Emissor", "Fortaleza/CE"),
+        _campo("Número", "42"),
+        _campo("Situação", "100 - NFS-e Gerada"),
+        _campo("Emitente", "1 - Prestador"),
+        _campo("Data de geração", "09/12/2026 às 07:43:57-00:00"),
+    ) + _painel(
+        "Informações da DPS",
+        _campo("Número", "12"),
+        _campo("Série", "1"),
+        _campo("Data de emissão", "09/12/2026 às 07:43:57-00:00"),
+        _campo("Versão", "1.01"),
+    )
+    pessoas = _painel(
+        "Prestador/Fornecedor",
+        _campo("CNPJ", "11.222.333/0001-81"),
+        _campo("Razão Social", "EMPRESA TESTE LTDA"),
+        _campo("Inscrição Municipal", "1234567"),
+        _campo("Situação Perante o Simples Nacional", "Não Optante"),
+        _campo(
+            "Endereço do Estabelecimento/Domicílio",
+            "RUA TESTE , 100 /SALA 2 , Bairro CENTRO , CEP 60000000 , Fortaleza/CE",
+        ),
+        _campo("Telefone", "(85)0000-0000"),
+        _campo("Email", "contato@empresa.teste"),
+    ) + _painel(
+        "Tomador/Adquirente",
+        _campo("CNPJ", "11.444.777/0001-61"),
+        _campo("Nome/Razão Social", "HOSPITAL TESTE LTDA"),
+        _campo(
+            "Endereço do Estabelecimento/Domicílio",
+            "AV TESTE , 531 , Bairro MEIRELES , CEP 60115280 , Fortaleza/CE",
+        ),
+        _campo("Email", "financeiro@hospital.teste"),
+    )
+    servicos = _painel(
+        "Serviço Prestado",
+        _campo("País", "Brasil"),
+        _campo("Município", "Fortaleza/CE"),
+        _campo("Código de Tributação Nacional", "141001 - LAVANDERIAS"),
+        _campo("Código de Tributação Municipal", "001 - LAVANDERIAS"),
+        _campo("Item da NBS correspondente ao serviço prestado", "126019000 - SERVIÇOS DE LAVANDERIA"),
+        _campo("Descrição do serviço", "Higienização de enxoval"),
+    ) + _painel("Informações Complementares", _campo("Informações complementares", "-"))
+    valores = _painel(
+        "ISSQN",
+        _campo("Tributação do ISSQN", "1 - Operação Tributável"),
+        _campo("Município de Incidência", "Fortaleza/CE"),
+        _campo("Valor do Serviço", "R$ 1.000,00"),
+        _campo("Desconto incondicionado", "R$ 10,00"),
+        _campo("Total Ajustes BC ISSQN", "R$ 0,00"),
+        _campo("Base de Cálculo", "R$ 990,00"),
+        _campo("Alíquota", "5,00 %"),
+        _campo("Valor do ISSQN", "R$ 49,50"),
+        _campo("Retenção", retencao),
+    ) + _painel(
+        "IBS/CBS",
+        _campo("Alíquota CBS", "0,90 %"),
+        _campo("Valor CBS Total", "R$ 8,46"),
+    ) + _painel(
+        "Outros Tributos",
+        _campo("IRRF", "R$ 15,00"),
+        _campo("Contribuições Sociais - Retidas", "R$ 46,50"),
+        _campo("Contribuição Previdenciária - Retida", "R$ 0,00"),
+    ) + _painel(
+        "Valores totais da NFS-e",
+        _campo("Valor Líquido", "R$ 879,00"),
+        _campo("Valor total NFS-e", "R$ 879,00"),
+    ) + _painel("Total dos tributos", _campo("Federal", "R$ 61,50"))
+    return (
+        f"<html><body>{cabecalho}"
+        '<ul class="nav nav-tabs"><li><a data-toggle="tab" href="#pessoas">Pessoas</a></li></ul>'
+        '<div class="tab-content">'
+        f'<div id="pessoas" class="tab-pane fade in active">{pessoas}</div>'
+        f'<div id="servicos" class="tab-pane fade">{servicos}</div>'
+        f'<div id="valores" class="tab-pane fade">{valores}</div>'
+        f"</div>{eventos}</body></html>"
+    )
+
+
 def _lista(chaves, proxima=None):
     linhas = "".join(
         f'<tr data-chave="x{i}"><td class="td-datahora"> 08/12/26 11:11 </td>'
@@ -164,7 +248,7 @@ LISTADA = NotaListada(CHAVE, "08/12/26 11:11", "11222333000181", "EMPRESA TESTE 
 def test_visualizacao_separa_abas_paineis_e_ignora_scripts():
     secoes = parse_visualizacao(_visualizar())
 
-    assert set(secoes) == {"cabecalho", "nfse", "pessoas", "servicos", "tributacao", "eventos"}
+    assert set(secoes) == {"cabecalho", "nfse", "pessoas", "servicos", "tributacao", "valores", "eventos"}
     assert secoes["cabecalho"]["Identificação da NFS-e"]["Chave de acesso"] == CHAVE
     assert secoes["cabecalho"]["Identificação do DPS"]["Versão"] == "1.01"
     assert secoes["nfse"]["Tributação Municipal"]["Valor do Serviço"] == "R$ 1.000,00"
@@ -207,6 +291,59 @@ def test_nota_mapeia_colunas_do_contas_a_pagar():
     assert linha["valor_liquido_nfse"] == Decimal("879.00")
     assert linha["situacao_nfse"] == "gerada"
     assert linha["abas"]["servicos"]["Serviço Prestado"]["Município"] == "Fortaleza/CE"
+
+
+def test_layout_novo_do_portal_mapeia_as_mesmas_colunas():
+    # Em 09/12/2026 o portal trocou as abas: NFS-e/Outros Tributos viraram
+    # "Valores" e os painéis mudaram de nome. As colunas não podem ficar vazias.
+    secoes = parse_visualizacao(_visualizar_layout_novo())
+    linha = nota_para_linha(CHAVE, secoes, listada=LISTADA, inscricao_consulta="11444777000161")
+
+    assert set(secoes) >= {"cabecalho", "pessoas", "servicos", "valores", "eventos"}
+    assert linha["numero_dps"] == "12"
+    assert linha["serie_dps"] == "1"
+    assert linha["data_emissao"].isoformat() == "2026-12-09T07:43:57+00:00"
+    assert linha["data_hora"].isoformat() == "2026-12-09T07:43:57+00:00"
+    assert linha["prestador_cnpj"] == "11222333000181"
+    assert linha["prestador_razao_social"] == "EMPRESA TESTE LTDA"
+    assert linha["prestador_inscricao_municipal"] == "1234567"
+    assert linha["prestador_codigo_municipio"] == "2304400"
+    assert linha["prestador_simples_nacional"] == "Não Optante"
+    assert linha["tomador_cnpj"] == "11444777000161"
+    assert linha["tomador_razao_social"] == "HOSPITAL TESTE LTDA"
+    assert linha["tomador_numero_endereco"] == "531"
+    assert linha["discriminacao"] == "Higienização de enxoval"
+    assert linha["codigo_item_lista_servico"] == "141001"
+    assert linha["codigo_nbs"] == "126019000"
+    assert linha["codigo_natureza_operacao"] == "1"
+    assert linha["municipio_incidencia"] == "Fortaleza/CE"
+    assert linha["valor_servicos"] == Decimal("1000.00")
+    assert linha["base_calculo"] == Decimal("990.00")
+    assert linha["aliquota"] == Decimal("5.00")
+    assert linha["valor_iss"] == Decimal("49.50")
+    assert linha["iss_retido"] == "1"
+    assert linha["valor_ir"] == Decimal("15.00")
+    assert linha["valor_csll"] == Decimal("46.50")
+    # Mesmo cálculo do layout anterior, e igual ao "Valor Líquido" do portal.
+    assert linha["valor_liquido_nfse"] == Decimal("879.00")
+    assert linha["situacao_nfse"] == "gerada"
+
+
+def test_layout_novo_com_iss_nao_retido_e_cancelamento():
+    eventos = _evento(
+        "Evento de Cancelamento de NFS-e",
+        _campo("Data do Evento", "27/11/2026 às 08:51:37-00:00"),
+        _campo("Justificativa", "Serviço não prestado."),
+    )
+    linha = nota_para_linha(
+        CHAVE, parse_visualizacao(_visualizar_layout_novo(retencao="1 - Não Retido", eventos=eventos))
+    )
+
+    assert linha["iss_retido"] == "2"
+    assert linha["valor_liquido_nfse"] == Decimal("928.50")
+    assert linha["situacao_nfse"] == "cancelada"
+    assert linha["motivo_cancelamento_nfse"] == "Serviço não prestado."
+    assert "Evento de Cancelamento de NFS-e" not in linha["abas"]["valores"]
 
 
 def test_iss_nao_retido_nao_entra_no_liquido():

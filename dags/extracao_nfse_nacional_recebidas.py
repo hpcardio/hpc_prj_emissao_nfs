@@ -39,10 +39,10 @@ def _data(valor: object) -> date | None:
     dag_id="extracao_nfse_nacional_recebidas",
     description=(
         "Lê no Emissor Nacional (nfse.gov.br) as NFS-e RECEBIDAS pelas inscrições "
-        "do grupo, pela tela Visualizar (abas NFS-e, Pessoas, Serviço e Outros "
-        "Tributos), e grava nfse_nacional_recebidas para o Contas a Pagar."
+        "do grupo, pela tela Visualizar (abas Pessoas, Serviço e Valores), de hora "
+        "em hora, e grava nfse_nacional_recebidas para o Contas a Pagar."
     ),
-    schedule=os.getenv("NFSE_NACIONAL_SCHEDULE", "50 7-19/2 * * 1-6"),
+    schedule=os.getenv("NFSE_NACIONAL_SCHEDULE", "50 * * * *"),
     start_date=pendulum.datetime(2026, 12, 1, tz="America/Fortaleza"),
     catchup=False,
     max_active_runs=1,

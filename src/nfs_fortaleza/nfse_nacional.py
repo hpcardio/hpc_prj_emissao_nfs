@@ -35,9 +35,11 @@ DEFAULT_BASE_URL = "https://www.nfse.gov.br/EmissorNacional"
 JANELA_MAXIMA_DIAS = 30
 
 SECOES_ABAS = {
-    "nfse": "NFS-e",
     "pessoas": "Pessoas",
     "servicos": "Serviço",
+    "valores": "Valores",
+    # Layout até 08/12/2026.
+    "nfse": "NFS-e",
     "tributacao": "Outros Tributos",
 }
 
@@ -253,8 +255,9 @@ def _eventos(segmento: str) -> list[dict[str, Any]]:
 def parse_visualizacao(html: str) -> dict[str, Any]:
     """Página "Visualizar" -> seções com painéis e pares rótulo/valor.
 
-    Retorna ``{"cabecalho": {...}, "nfse": {...}, "pessoas": {...},
-    "servicos": {...}, "tributacao": {...}, "eventos": [...]}``.
+    Retorna ``{"cabecalho": {...}, "pessoas": {...}, "servicos": {...},
+    "valores": {...}, "eventos": [...]}`` (layout desde 09/12/2026) ou, no
+    layout anterior, as abas ``nfse`` e ``tributacao`` no lugar de ``valores``.
     """
     corpo = _RE_SCRIPT.sub("", html[html.find("<body"):] if "<body" in html else html)
     inicio_abas = corpo.find('class="tab-content"')
@@ -285,6 +288,29 @@ def _valor(secoes: dict, secao: str, painel: str, rotulo: str) -> str | None:
     return None if vazio(valor) else valor
 
 
+# Onde cada grupo de campos fica na tela "Visualizar". O portal trocou o
+# layout em 09/12/2026: o primeiro local de cada tupla é o layout novo e o
+# seguinte, o de antes (notas já gravadas continuam com as abas antigas).
+LOCAIS = {
+    "dps": (("cabecalho", "Informações da DPS"), ("cabecalho", "Identificação do DPS")),
+    "nfse": (("cabecalho", "Informações da NFS-e"), ("cabecalho", "Identificação da NFS-e")),
+    "tomador": (("pessoas", "Tomador/Adquirente"), ("pessoas", "Tomador")),
+    "issqn": (("valores", "ISSQN"), ("nfse", "Tributação Municipal")),
+    "federal": (("valores", "Outros Tributos"), ("tributacao", "Tributação Federal")),
+    "servico": (("servicos", "Serviço Prestado"),),
+}
+
+
+def _local_do_prestador(secoes: dict) -> tuple[str, str]:
+    """Painel do prestador: o próprio ou, no layout antigo, o do emitente."""
+    pessoas = secoes.get("pessoas", {})
+    if pessoas.get("Prestador/Fornecedor"):
+        return "pessoas", "Prestador/Fornecedor"
+    if pessoas.get("Prestador"):
+        return "pessoas", "Prestador"
+    return "nfse", "Emitente"
+
+
 def _situacao(eventos: list[dict[str, Any]]) -> tuple[str, dict[str, Any] | None]:
     for evento in eventos:
         titulo = evento["evento"].lower()
@@ -302,31 +328,32 @@ def nota_para_linha(
 ) -> dict[str, Any]:
     """Linha da tabela de destino, com os nomes de coluna de ``nfse_xml_tomador``."""
 
-    def v(secao: str, painel: str, rotulo: str) -> str | None:
-        return _valor(secoes, secao, painel, rotulo)
+    prest_local = _local_do_prestador(secoes)
 
-    # Emitente da NFS-e; se a nota trouxer um painel "Prestador" próprio
-    # (emissão pelo tomador/intermediário), ele prevalece.
-    prest = "Prestador" if secoes.get("pessoas", {}).get("Prestador") else "Emitente"
-    prest_secao = "pessoas" if prest == "Prestador" else "nfse"
-    end_prest = endereco(v(prest_secao, prest, "Endereço do Estabelecimento/Domicílio"))
-    end_tom = endereco(v("pessoas", "Tomador", "Endereço do Estabelecimento/Domicílio"))
+    def v(grupo: str, *rotulos: str) -> str | None:
+        locais = (prest_local,) if grupo == "prestador" else LOCAIS[grupo]
+        for secao, painel in locais:
+            for rotulo in rotulos:
+                valor = _valor(secoes, secao, painel, rotulo)
+                if valor is not None:
+                    return valor
+        return None
 
-    valor_servicos = dinheiro(v("nfse", "Tributação Municipal", "Valor do Serviço"))
-    desconto = dinheiro(v("nfse", "Tributação Municipal", "Desconto incondicionado"))
-    valor_iss = dinheiro(v("nfse", "Tributação Municipal", "Valor do ISSQN"))
-    retencao = v("nfse", "Tributação Municipal", "Retenção") or ""
+    emitente_prestador = prest_local[1] == "Emitente" or codigo_de(v("nfse", "Emitente")) == "1"
+    end_prest = endereco(v("prestador", "Endereço do Estabelecimento/Domicílio"))
+    end_tom = endereco(v("tomador", "Endereço do Estabelecimento/Domicílio"))
+
+    valor_servicos = dinheiro(v("issqn", "Valor do Serviço"))
+    desconto = dinheiro(v("issqn", "Desconto incondicionado"))
+    valor_iss = dinheiro(v("issqn", "Valor do ISSQN"))
+    retencao = v("issqn", "Retenção") or ""
     iss_retido = codigo_de(retencao) in ("2", "3")  # tomador / intermediário
     valor_iss_retido = (valor_iss or Decimal("0")) if iss_retido else Decimal("0")
-    valor_ir = dinheiro(v("tributacao", "Tributação Federal", "IRRF")) or Decimal("0")
+    valor_ir = dinheiro(v("federal", "IRRF")) or Decimal("0")
     # PIS/COFINS/CSLL retidos vêm somados (CSRF); ficam no campo da CSLL,
     # como no XML do ISS Fortaleza e na leitura do DANFSe da API.
-    valor_csll = dinheiro(
-        v("tributacao", "Tributação Federal", "Contribuições Sociais - Retidas")
-    ) or Decimal("0")
-    valor_inss = dinheiro(
-        v("tributacao", "Tributação Federal", "Contribuição Previdenciária - Retida")
-    ) or Decimal("0")
+    valor_csll = dinheiro(v("federal", "Contribuições Sociais - Retidas")) or Decimal("0")
+    valor_inss = dinheiro(v("federal", "Contribuição Previdenciária - Retida")) or Decimal("0")
     valor_liquido = None
     if valor_servicos is not None:
         valor_liquido = (
@@ -346,8 +373,8 @@ def nota_para_linha(
         mes, ano = listada.competencia.split("/")
         competencia = f"{ano}-{mes}-01"
 
-    cod_trib_nac = v("servicos", "Serviço Prestado", "Código de Tributação Nacional")
-    cod_trib_mun = v("servicos", "Serviço Prestado", "Código de Tributação Municipal")
+    cod_trib_nac = v("servico", "Código de Tributação Nacional")
+    cod_trib_mun = v("servico", "Código de Tributação Municipal")
 
     return {
         "chave_acesso": chave_acesso,
@@ -355,51 +382,44 @@ def nota_para_linha(
         "situacao_nfse": situacao,
         "numero_nfse": numero_nfse_da_chave(chave_acesso),
         "codigo_verificacao_nfse": None,
-        "numero_dps": v("cabecalho", "Identificação do DPS", "Número"),
-        "serie_dps": v("cabecalho", "Identificação do DPS", "Série"),
+        "numero_dps": v("dps", "Número"),
+        "serie_dps": v("dps", "Série"),
         "competencia_nfse": competencia,
-        "data_emissao": data_hora(v("cabecalho", "Identificação do DPS", "Data de emissão")),
-        "data_hora": data_hora(v("cabecalho", "Identificação da NFS-e", "Data de geração")),
-        "codigo_natureza_operacao": codigo_de(
-            v("nfse", "Tributação Municipal", "Tributação do ISSQN")
-        ),
-        "prestador_cnpj": digitos(v(prest_secao, prest, "CNPJ") or v(prest_secao, prest, "CPF")),
-        "prestador_razao_social": v(prest_secao, prest, "Razão Social")
-        or v(prest_secao, prest, "Nome/Razão Social"),
-        "prestador_nome_fantasia": v(prest_secao, prest, "Nome Fantasia"),
-        "prestador_inscricao_municipal": v(prest_secao, prest, "Inscrição Municipal"),
+        "data_emissao": data_hora(v("dps", "Data de emissão")),
+        "data_hora": data_hora(v("nfse", "Data de geração")),
+        "codigo_natureza_operacao": codigo_de(v("issqn", "Tributação do ISSQN")),
+        "prestador_cnpj": digitos(v("prestador", "CNPJ", "CPF")),
+        "prestador_razao_social": v("prestador", "Razão Social", "Nome/Razão Social"),
+        "prestador_nome_fantasia": v("prestador", "Nome Fantasia"),
+        "prestador_inscricao_municipal": v("prestador", "Inscrição Municipal"),
         "prestador_endereco": end_prest.logradouro,
         "prestador_numero_endereco": end_prest.numero,
         "prestador_complemento_endereco": end_prest.complemento,
         "prestador_bairro": end_prest.bairro,
         "prestador_cep": end_prest.cep,
         "prestador_municipio": end_prest.municipio,
-        "prestador_codigo_municipio": chave_acesso[:7] if prest == "Emitente" else None,
+        "prestador_codigo_municipio": chave_acesso[:7] if emitente_prestador else None,
         "prestador_uf": end_prest.uf,
-        "prestador_email": v(prest_secao, prest, "Email"),
-        "prestador_telefone": v(prest_secao, prest, "Telefone"),
-        "prestador_simples_nacional": v(
-            prest_secao, prest, "Situação Perante o Simples Nacional"
-        ),
-        "tomador_cnpj": digitos(v("pessoas", "Tomador", "CNPJ") or v("pessoas", "Tomador", "CPF")),
-        "tomador_razao_social": v("pessoas", "Tomador", "Nome/Razão Social"),
+        "prestador_email": v("prestador", "Email"),
+        "prestador_telefone": v("prestador", "Telefone"),
+        "prestador_simples_nacional": v("prestador", "Situação Perante o Simples Nacional"),
+        "tomador_cnpj": digitos(v("tomador", "CNPJ", "CPF")),
+        "tomador_razao_social": v("tomador", "Nome/Razão Social", "Razão Social"),
         "tomador_endereco": end_tom.logradouro,
         "tomador_numero_endereco": end_tom.numero,
         "tomador_bairro": end_tom.bairro,
         "tomador_cep": end_tom.cep,
         "tomador_uf": end_tom.uf,
-        "tomador_email": v("pessoas", "Tomador", "Email"),
-        "discriminacao": v("servicos", "Serviço Prestado", "Descrição do serviço"),
+        "tomador_email": v("tomador", "Email"),
+        "discriminacao": v("servico", "Descrição do serviço"),
         "codigo_item_lista_servico": codigo_de(cod_trib_nac),
         "codigo_cnae": None,
         "codigo_tributacao": cod_trib_mun or cod_trib_nac,
-        "codigo_nbs": codigo_de(
-            v("servicos", "Serviço Prestado", "Item da NBS correspondente ao serviço prestado")
-        ),
-        "codigo_municipio_servico": v("servicos", "Serviço Prestado", "Município"),
-        "municipio_incidencia": v("nfse", "Tributação Municipal", "Município de Incidência"),
+        "codigo_nbs": codigo_de(v("servico", "Item da NBS correspondente ao serviço prestado")),
+        "codigo_municipio_servico": v("servico", "Município"),
+        "municipio_incidencia": v("issqn", "Município de Incidência"),
         "valor_servicos": valor_servicos,
-        "valor_deducoes": dinheiro(v("nfse", "Tributação Municipal", "Total Deduções/Reduções"))
+        "valor_deducoes": dinheiro(v("issqn", "Total Deduções/Reduções", "Total Ajustes BC ISSQN"))
         or Decimal("0"),
         "valor_pis": Decimal("0"),
         "valor_cofins": Decimal("0"),
@@ -410,8 +430,8 @@ def nota_para_linha(
         "iss_retido": "1" if iss_retido else "2",
         "valor_iss": valor_iss,
         "valor_iss_retido": valor_iss_retido,
-        "base_calculo": dinheiro(v("nfse", "Tributação Municipal", "Base de Cálculo")),
-        "aliquota": percentual(v("nfse", "Tributação Municipal", "Alíquota")),
+        "base_calculo": dinheiro(v("issqn", "Base de Cálculo")),
+        "aliquota": percentual(v("issqn", "Alíquota")),
         "desconto_incondicionado": desconto or Decimal("0"),
         "desconto_condicionado": Decimal("0"),
         "valor_liquido_nfse": valor_liquido,
