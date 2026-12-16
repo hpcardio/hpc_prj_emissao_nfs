@@ -25,6 +25,7 @@ from playwright.sync_api import (
 )
 
 from nfs_fortaleza.spu_config import SpuSettings
+from nfs_fortaleza.spu_financeiro import documento_de_interesse
 
 
 LOGGER = logging.getLogger(__name__)
@@ -670,6 +671,66 @@ class SpuPortalClient:
                     path=path,
                 )
             )
+        return tuple(downloads)
+
+    def download_financial_documents(
+        self,
+        process: SpuProcessSummary,
+        *,
+        loaded_document_ids: frozenset[str] = frozenset(),
+    ) -> tuple[SpuDocument, ...]:
+        """Download new payment documents (IPM/NUEXO and IPM/NUTES).
+
+        Unlike ``download_process_documents``, it also opens processes still
+        TRAMITANDO: the empenho is attached before the process is finalized.
+        """
+        tree = self._open_folder_tree(self._require_page(), process)
+        process_data = tree.get("processo")
+        itens = (
+            process_data.get("itens") if isinstance(process_data, dict) else None
+        )
+        setores = itens.get("setores") if isinstance(itens, dict) else None
+        if not isinstance(setores, list):
+            raise SpuPortalError(
+                f"Setores de documentos ausentes em {process.numero_processo}."
+            )
+        downloads: list[SpuDocument] = []
+        for item in setores:
+            if not isinstance(item, dict):
+                continue
+            sector = str(item.get("setor") or "").strip()
+            for document in item.get("documentos") or []:
+                if not isinstance(document, dict):
+                    continue
+                document_id = str(document.get("id") or "").strip()
+                name = str(document.get("nome") or "").strip()
+                if (
+                    not document_id
+                    or document_id in loaded_document_ids
+                    or not documento_de_interesse(
+                        canonical_spu_sector(sector), name
+                    )
+                ):
+                    continue
+                path = self._download_pdf(
+                    process,
+                    numero_ano=str(
+                        process_data.get("numeroAno") or process.numero_ano
+                    ),
+                    sector=sector,
+                    document_id=document_id,
+                    name=name or f"documento_{document_id}.pdf",
+                    preview_path=str(process_data.get("previewPath") or ""),
+                )
+                downloads.append(
+                    SpuDocument(
+                        numero_processo=process.numero_processo,
+                        setor=sector,
+                        document_id=document_id,
+                        nome=name,
+                        path=path,
+                    )
+                )
         return tuple(downloads)
 
     def download_process_report_documents(

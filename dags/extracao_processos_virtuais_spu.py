@@ -189,7 +189,14 @@ def extracao_processos_virtuais_spu():
         trigger_dag_id="materializacao_glosas_ipm",
         wait_for_completion=False,
     )
+    # Sem esperar: uma falha aqui não pode segurar a materialização das glosas.
+    documentos_financeiros = TriggerDagRunOperator(
+        task_id="acionar_documentos_financeiros_spu",
+        trigger_dag_id="extracao_documentos_financeiros_spu",
+        wait_for_completion=False,
+    )
     processamento >> relatorios_tramitando >> materializar
+    relatorios_tramitando >> documentos_financeiros
 
 
 dag = extracao_processos_virtuais_spu()
