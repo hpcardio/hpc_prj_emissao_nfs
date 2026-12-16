@@ -108,7 +108,32 @@ def test_cria_tabela_de_itens_antes_de_alterar_colunas():
 
     assert indice_create < indice_alter
     assert resultado == {"remessas": 0, "itens": 0}
-    assert postgres.commits == 1
+    assert postgres.commits == 2
+
+
+def test_libera_a_tabela_de_relatorios_antes_de_ler_o_oracle():
+    """O ALTER TABLE não pode ficar sem commit durante a carga do Oracle."""
+    postgres = ConexaoPostgres()
+    eventos = []
+
+    class Oracle(ConexaoOracle):
+        def cursor(self):
+            eventos.append(("oracle", len(postgres.destino.comandos)))
+            return super().cursor()
+
+    postgres.commit = lambda: eventos.append(
+        ("commit", len(postgres.destino.comandos))
+    )
+    carregar_hpc_intermediaria(Oracle(), postgres)
+
+    ultimo_ddl = max(
+        indice
+        for indice, comando in enumerate(postgres.destino.comandos, start=1)
+        if "processos_relatorios_ipm" in str(comando)
+        and any(t in str(comando) for t in ("ALTER", "CREATE", "UPDATE"))
+    )
+    assert eventos[0] == ("commit", ultimo_ddl)
+    assert eventos[1][0] == "oracle"
 
 
 def test_garante_tabela_de_relatorios_antes_da_execucao_dbt():
@@ -152,7 +177,7 @@ def test_confirma_tabela_de_relatorios_sem_periodo_do_demonstrativo():
     resultado = carregar_hpc_intermediaria(ConexaoOracle(), postgres)
 
     assert resultado == {"remessas": 0, "itens": 0}
-    assert postgres.commits == 1
+    assert postgres.commits == 2
 
 
 def test_total_da_remessa_soma_registros_consolidados_por_conta():
