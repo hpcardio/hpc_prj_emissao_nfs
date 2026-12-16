@@ -200,6 +200,10 @@ def _consulta_com_escopo(
 def carregar_hpc_intermediaria(oracle, postgres) -> dict[str, int]:
     with postgres.cursor() as destino:
         ensure_process_report_table(destino, "api_prontocardio")
+        # O ALTER TABLE acima trava a tabela até o commit. A carga do Oracle leva
+        # cerca de 20 minutos: sem liberar aqui, as telas do Receita Certa que
+        # leem os relatórios ficam esperando.
+        postgres.commit()
         periodo = _periodo_fontes_glosas(destino)
         if periodo is None:
             postgres.commit()
