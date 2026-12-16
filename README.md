@@ -29,6 +29,7 @@ Emissão e extração são funcionalidades independentes:
 | `extracao_nfse_nacional_recebidas` | Ler as NFS-e **recebidas** no Emissor Nacional (nfse.gov.br) pela tela Visualizar e carregar `nfse_nacional_recebidas` | De hora em hora (minuto 50), todos os dias, ou manualmente |
 | `extracao_demonstrativo_conta_ipm` | Extrair contas médicas e carregar `demonstrativo_conta_ipm` | Diariamente às 04:00 ou manualmente |
 | `extracao_processos_virtuais_spu` | Extrair processos e PDFs IPM do SPU | Diariamente às 08:20 (Fortaleza) ou manualmente |
+| `extracao_documentos_financeiros_spu` | Ler empenho, NFS-e e comprovante de pagamento do IPM no SPU | Acionada depois dos relatórios SPU ou manualmente |
 | `materializacao_glosas_ipm` | Carregar o estágio Oracle e executar as sete regras no dbt | Acionada ao término das extrações IPM/SPU |
 
 ```mermaid
@@ -73,6 +74,7 @@ operacional ficam separados nas seções de cada funcionalidade.
 ├── dags/
 │   ├── emissao_nfse.py
 │   ├── extracao_demonstrativo_conta_ipm.py
+│   ├── extracao_documentos_financeiros_spu.py
 │   ├── extracao_processos_virtuais_spu.py
 │   ├── materializacao_glosas_ipm.py
 │   └── extracao_nfse.py
@@ -1299,6 +1301,34 @@ incremental por páginas já conhecidas:
 ```
 
 Sem payload, a DAG usa a paginação incremental.
+
+## Documentos financeiros SPU — `extracao_documentos_financeiros_spu`
+
+Alimenta o "Fluxo do recebimento" do Receita Certa com a situação de cada
+processo de **pagamento de contas médicas** do IPM (2025 em diante; revisões de
+pagamento ficam de fora). É acionada ao fim de
+`extracao_relatorios_tramitando_spu`, com a sessão já autenticada: um novo
+reCAPTCHA só é pedido se ela expirar.
+
+| Documento | Setor | Significado no fluxo |
+|---|---|---|
+| Nota de empenho | `IPM/NUEXO` | O convênio pediu a NFS |
+| NFS-e | `IPM/NUEXO` | Nota emitida e anexada |
+| Comprovante de pagamento | `IPM/NUTES` | Pago pelo convênio |
+
+- `documentos_financeiros_ipm`: um registro por documento. O que não foi
+  encontrado no PDF fica em `campos_ausentes` e o documento é relido depois.
+- `documentos_financeiros_ipm_leituras`: controle por processo. `TRAMITANDO` é
+  lido em toda execução; `FINALIZADO`, até o comprovante aparecer ou três
+  leituras; mudança de status reabre a leitura.
+- Processos em tramitação sem **VISUALIZAR PROCESSO** ficam registrados em
+  `observacao` e voltam na execução seguinte.
+
+Para processos específicos:
+
+```json
+{"numero_processos": ["P000000/2026"]}
+```
 
 ## Materialização das glosas IPM com dbt
 
